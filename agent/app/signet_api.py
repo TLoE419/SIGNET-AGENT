@@ -169,13 +169,13 @@ def get_reference_defaults(handler, url):
         config = ssh_transport.setup_environment()
     except (ValueError, OSError) as error:
         if ssh_transport.is_timeout(error):
-            raise jobs.StepError('read_timeout', 'Reading the environment reference paths on HPC3 timed out.') from error
+            raise jobs.StepError('read_timeout', 'Reading the environment reference paths on HPC3 timed out.' + jobs.SLOW_HPC3_SUFFIX) from error
         raise jobs.StepError('not_ready', 'Check the connected HPC3 environment to view its reference paths.') from error
     try:
         paths = workspace_inputs._references(config)
     except (jobs.StepError, ValueError, OSError) as error:
         if ssh_transport.is_timeout(error):
-            raise jobs.StepError('read_timeout', 'Reading the environment reference paths on HPC3 timed out.') from error
+            raise jobs.StepError('read_timeout', 'Reading the environment reference paths on HPC3 timed out.' + jobs.SLOW_HPC3_SUFFIX) from error
         raise jobs.StepError('remote_failed', 'Could not read the environment reference paths on HPC3.') from error
     return 200, {'references': {'ref': paths['reference'], 'gmap': paths['genetic_map'], 'gtf': paths['annotation']}}
 
@@ -218,7 +218,7 @@ def _input_review(review, *args, **kwargs):
         return 200, review(*args, **kwargs)
     except (jobs.StepError, OSError) as error:
         if ssh_transport.is_timeout(error):
-            raise jobs.StepError('read_timeout', 'Checking the input files on HPC3 timed out.') from error
+            raise jobs.StepError('read_timeout', 'Checking the input files on HPC3 timed out.' + jobs.SLOW_HPC3_SUFFIX) from error
         raise
 
 

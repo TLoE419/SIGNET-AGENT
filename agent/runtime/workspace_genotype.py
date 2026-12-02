@@ -50,7 +50,7 @@ def review_example():
     try:
         code, markers, _ = jobs._shell(script)
     except OSError as error:
-        raise jobs.StepError('remote_failed', 'Could not verify the prepared example files on HPC3.') from error
+        raise jobs.remote_error(error, 'Could not verify the prepared example files on HPC3.') from error
     if 'missing_input' in markers:
         raise jobs.StepError(
             'not_ready', f'The prepared chromosome 1 example is missing {markers["missing_input"]} '
@@ -390,7 +390,7 @@ def _expression_inputs(config):
     try:
         code, values, _ = jobs._shell(script)
     except OSError as error:
-        raise jobs.StepError('remote_failed', 'Could not read the configured gene annotation on HPC3.') from error
+        raise jobs.remote_error(error, 'Could not read the configured gene annotation on HPC3.') from error
     if code or not values.get('annotation'):
         raise jobs.StepError('remote_failed', 'Could not read the configured gene annotation on HPC3.')
     # The pinned example inventory uses gexp; upstream config.ini.default still says gexp-prep.
@@ -419,7 +419,7 @@ def _review_expression(run_id):
     try:
         code, values, _ = jobs._shell(script)
     except OSError as error:
-        raise jobs.StepError('remote_failed', 'Could not verify the expression inputs on HPC3.') from error
+        raise jobs.remote_error(error, 'Could not verify the expression inputs on HPC3.') from error
     if 'missing_input' in values:
         raise jobs.StepError('not_ready', 'The Stage 2 input is unavailable: ' + values['missing_file'])
     if 'invalid_input' in values:
@@ -491,7 +491,7 @@ def _adjust_inputs(config, clinical):
     try:
         code, values, _ = jobs._shell(script)
     except OSError as error:
-        raise jobs.StepError('remote_failed', 'Could not read the configured clinical file on HPC3.') from error
+        raise jobs.remote_error(error, 'Could not read the configured clinical file on HPC3.') from error
     if code or not values.get('clinical'):
         raise jobs.StepError('remote_failed', 'Could not read the configured clinical file on HPC3.')
     return {'cli.file': values['clinical']}
@@ -590,7 +590,7 @@ def _review_adjust(run_id, clinical=None, choices=None, out=None, *, gender_colu
     try:
         code, values, _ = jobs._shell(script)
     except OSError as error:
-        raise jobs.StepError('remote_failed', 'Could not check the clinical file on HPC3.') from error
+        raise jobs.remote_error(error, 'Could not check the clinical file on HPC3.') from error
     if 'missing_input' in values:
         issues.append('The clinical file is unavailable: ' + values['missing_file'])
     elif 'missing_prior' in values:
@@ -600,7 +600,7 @@ def _review_adjust(run_id, clinical=None, choices=None, out=None, *, gender_colu
     elif 'output_source_mismatch' in values:
         issues.append('The earlier-stage files no longer match this run. Check the saved Stage 2 result before submitting.')
     elif code or not values.get('clinical'):
-        issues.append('The clinical compatibility check could not finish on HPC3.')
+        issues.append(jobs.unfinished('The clinical compatibility check could not finish on HPC3.', values))
     else:
         result['clinical'] = json.loads(values['clinical'])
         issues.extend(result['clinical']['issues'])
@@ -721,13 +721,13 @@ def _review_cis(run_id):
     try:
         code, values, _ = jobs._shell(script)
     except OSError as error:
-        raise jobs.StepError('remote_failed', 'Could not check the Stage 4 inputs on HPC3.') from error
+        raise jobs.remote_error(error, 'Could not check the Stage 4 inputs on HPC3.') from error
     if 'missing_input' in values:
         issues.append('This run is missing a Stage 4 input: ' + values['missing_file'])
     elif 'not_ready' in values:
         issues.append('The remote environment is missing ' + values['not_ready'] + '.')
     elif code:
-        issues.append('The Stage 4 input check could not finish on HPC3.')
+        issues.append(jobs.unfinished('The Stage 4 input check could not finish on HPC3.', values))
     result['ready'] = not issues
     result['reason'] = ' '.join(issues)
     return result
@@ -828,13 +828,13 @@ def _review_network(run_id):
     try:
         code, values, _ = jobs._shell(script)
     except OSError as error:
-        raise jobs.StepError('remote_failed', 'Could not check the Stage 5 inputs on HPC3.') from error
+        raise jobs.remote_error(error, 'Could not check the Stage 5 inputs on HPC3.') from error
     if 'missing_input' in values:
         issues.append('This run is missing a Stage 5 input: ' + values['missing_file'])
     elif 'not_ready' in values:
         issues.append('The remote environment is missing ' + values['not_ready'] + '.')
     elif code:
-        issues.append('The Stage 5 input check could not finish on HPC3.')
+        issues.append(jobs.unfinished('The Stage 5 input check could not finish on HPC3.', values))
     result['ready'] = not issues
     result['reason'] = ' '.join(issues)
     return result
@@ -926,13 +926,13 @@ def _review_visualize(run_id, settings):
     try:
         code, values, _ = jobs._shell(script)
     except OSError as error:
-        raise jobs.StepError('remote_failed', 'Could not check the Stage 6 inputs on HPC3.') from error
+        raise jobs.remote_error(error, 'Could not check the Stage 6 inputs on HPC3.') from error
     if 'missing_input' in values:
         issues.append('This run is missing a Stage 6 input: ' + values['missing_file'])
     elif 'not_ready' in values:
         issues.append('The remote environment is missing ' + values['not_ready'] + '.')
     elif code:
-        issues.append('The Stage 6 input check could not finish on HPC3.')
+        issues.append(jobs.unfinished('The Stage 6 input check could not finish on HPC3.', values))
     result['ready'] = not issues
     result['reason'] = ' '.join(issues)
     return result

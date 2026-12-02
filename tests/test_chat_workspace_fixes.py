@@ -125,6 +125,29 @@ class Stage6SummaryTest(unittest.TestCase):
             {'file': 'signet_circular_top1_freq0.45.pdf', 'available': True}])
 
 
+class RemoteMessageTest(unittest.TestCase):
+    def test_a_timeout_says_hpc3_was_slow_and_nothing_changed(self):
+        from agent.runtime import ssh_transport
+        slow = jobs.remote_error(ssh_transport.SshRemoteError('slow', code='REMOTE_SLOW'), 'Could not check the clinical file on HPC3.')
+        self.assertEqual(slow.code, 'read_timeout')
+        self.assertEqual(str(slow), 'Could not check the clinical file on HPC3: HPC3 took too long to respond. '
+                                    'HPC3 may be slow right now; nothing was changed, so try again in a moment.')
+        other = jobs.remote_error(OSError('broken pipe'), 'Could not check the clinical file on HPC3.')
+        self.assertEqual((other.code, str(other)), ('remote_failed', 'Could not check the clinical file on HPC3.'))
+
+    def test_an_unfinished_check_shows_hpc3s_last_error_line_masked(self):
+        import subprocess
+        failed = subprocess.CompletedProcess(['ssh'], 1, stdout=b'',
+            stderr=b'Traceback (most recent call last):\nOSError: [Errno 5] Input/output error: /dfs6b/pub/me/runs/x/inputs/frozen/clinical\n')
+        with patch.object(jobs.ssh_transport, 'remote', return_value=failed):
+            code, values, _ = jobs._shell('exit 1')
+        self.assertEqual(code, 1)
+        self.assertEqual(values['stderr'], 'OSError: [Errno 5] Input/output error: .../clinical')
+        self.assertEqual(jobs.unfinished('The Stage 4 input check could not finish on HPC3.', values),
+                         'The Stage 4 input check could not finish on HPC3. HPC3 reported: OSError: [Errno 5] Input/output error: .../clinical')
+        self.assertTrue(jobs.unfinished('X.', {}).endswith('HPC3 returned no error message. ' + jobs.SLOW_HPC3))
+
+
 class PromptTest(unittest.TestCase):
     def test_prompt_matches_the_analysis_forms(self):
         prompt = conversation.config.system_instruction

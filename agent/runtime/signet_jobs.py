@@ -820,7 +820,9 @@ def _environment():
 
 
 def _shell(script, timeout=60):
-    """Run a fixed script on the login node; returns (returncode, markers, lines). Raises OSError on connection loss."""
+    """Run a fixed script on the login node; returns (returncode, markers, lines). Raises OSError on connection loss.
+
+    When the script fails, markers['stderr'] holds its last error line (sample IDs and folders masked)."""
     result = ssh_transport.remote('bash -s', input=script.encode(), capture_output=True, timeout=timeout)
     values, lines = {}, []
     for line in result.stdout.decode('utf-8', 'replace').splitlines():
@@ -830,7 +832,29 @@ def _shell(script, timeout=60):
                 lines.append(value[:300])
             else:
                 values[key] = value.strip()
+    if result.returncode and result.stderr and 'stderr' not in values:
+        from agent.runtime.step_report import mask_log_line
+        errors = [mask_log_line(line) for line in result.stderr.decode('utf-8', 'replace').splitlines()]
+        if any(errors):
+            values['stderr'] = [line for line in errors if line][-1]
     return result.returncode, values, lines
+
+
+SLOW_HPC3 = 'HPC3 may be slow right now; nothing was changed, so try again in a moment.'
+SLOW_HPC3_SUFFIX = ' ' + SLOW_HPC3
+
+
+def remote_error(error, message):
+    """A failed remote read, saying plainly when HPC3 only took too long to answer."""
+    if ssh_transport.is_timeout(error):
+        return StepError('read_timeout', message.rstrip('.') + ': HPC3 took too long to respond. ' + SLOW_HPC3)
+    return StepError('remote_failed', message)
+
+
+def unfinished(message, values):
+    """A check that started on HPC3 but stopped: show HPC3's own last error line when there is one."""
+    detail = values.get('stderr')
+    return message + (f' HPC3 reported: {detail}' if detail else ' HPC3 returned no error message. ' + SLOW_HPC3)
 
 
 def _say():
@@ -1714,14 +1738,16 @@ def status(run_id, name, refresh=False):
             scheduler = values.get('scheduler_only', '').split(' ')[0]
             reply = {**record, 'status_check_issue': 'output_check_timeout',
                      'slurm_state': None,
-                     'reason': 'Reading remote job files timed out. Showing the last confirmed analysis status.'}
+                     'reason': 'Reading this job\'s files on HPC3 timed out, so the status shown is the last confirmed one. '
+                               'The job itself is not affected. ' + SLOW_HPC3}
             if scheduler in ('PENDING', 'COMPLETED', 'CANCELLED', *_SLURM_RUNNING, *_SLURM_FAILED):
                 reply['slurm_state'] = scheduler
         elif values.get('output_source_mismatch'):
             reply = {**record, 'status_check_issue': 'output_source_mismatch',
                      'reason': 'The remote job folder or its files do not match the saved run.'}
         else:
-            reply = {**record, 'connection': 'interrupted', 'reason': 'The status check did not complete on HPC3.'}
+            reply = {**record, 'connection': 'interrupted',
+                     'reason': unfinished('The status check did not complete on HPC3. The job itself is not affected.', values)}
         if checking_outputs:
             _output_check(record, reply)
             _save(root, record)

@@ -35,7 +35,7 @@ test('Stage 1 can recheck the same dataset files after a timeout',async t=>{
  const h=harness(t,()=>++checks===1?timeoutResponse():response(review(d)));
  h.remote();h.context(d);h.click('review');
  await until(()=>h.q('[data-genotype-review]').textContent==='Recheck files');
- assert.match(h.q('[data-genotype-readiness]').textContent,/Checking the remote files timed out/);
+ assert.match(h.q('[data-genotype-readiness]').textContent,/Checking the files on HPC3 timed out\. HPC3 may be slow right now/);
  assert.equal(h.q('[data-genotype-submit]').disabled,true);
  h.click('review');await until(()=>h.q('[data-genotype-form]').hidden===false);
  assert.equal(h.calls.length,2);assert.equal(h.calls[0].url,h.calls[1].url);
@@ -54,7 +54,7 @@ for (const [index,[step,mount]] of [
   controller.setContext({datasetId:'example-chr1',visible:true,runId:'same-run',runs:[{run_id:'same-run',jobs}]});
   const button=h.q(`[data-${step}-review]`);
   await until(()=>button.textContent==='Recheck files');
-  assert.match(h.q(`[data-${step}-readiness]`).textContent,/Checking the remote files timed out/);
+  assert.match(h.q(`[data-${step}-readiness]`).textContent,/Checking the files on HPC3 timed out\. HPC3 may be slow right now/);
   assert.equal(h.q(`[data-${step}-submit]`).disabled,true);
   button.click();await until(()=>!button.disabled&&!h.q(`[data-${step}-submit]`).disabled);
   assert.equal(h.calls.length,2);
