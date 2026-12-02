@@ -109,7 +109,8 @@ Nothing was changed and a running job is not affected. Wait a moment and check a
 After Stage 6, the stage shows:
 
 - the gene regulatory network graph: select a gene to see its connections in the edge table
-- **Original analysis results → Open SIGNET dashboard**: SIGNET's own dashboard in three tabs
+- the **SIGNET dashboard** card on the right, under the run details: **Open SIGNET dashboard** shows
+  SIGNET's own dashboard in three tabs
   - **Network Summary**: genes with the most connections, and the connections already known in STRING
   - **Enrichment Analysis**: the interactive network, highlight genes from a `.txt` list, cluster by
     enrichment or modularity, and the pathway chart. When a figure was not produced, it says why
