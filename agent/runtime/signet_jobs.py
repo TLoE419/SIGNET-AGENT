@@ -47,6 +47,7 @@ The HTTP server is multi-threaded, so settings/submit/status/cancel of the same
 run execute one at a time (see _one_at_a_time); settings must not change while
 submission reads them, and simultaneous status checks must not download twice.
 """
+import base64
 from dataclasses import dataclass, field
 import functools
 import fcntl
@@ -819,7 +820,9 @@ def _environment():
 
 
 def _shell(script, timeout=60):
-    """Run a fixed script on the login node; returns (returncode, markers, lines). Raises OSError on connection loss."""
+    """Run a fixed script on the login node; returns (returncode, markers, lines). Raises OSError on connection loss.
+
+    When the script fails, markers['stderr'] holds its last error line (sample IDs and folders masked)."""
     result = ssh_transport.remote('bash -s', input=script.encode(), capture_output=True, timeout=timeout)
     values, lines = {}, []
     for line in result.stdout.decode('utf-8', 'replace').splitlines():
@@ -829,7 +832,29 @@ def _shell(script, timeout=60):
                 lines.append(value[:300])
             else:
                 values[key] = value.strip()
+    if result.returncode and result.stderr and 'stderr' not in values:
+        from agent.runtime.step_report import mask_log_line
+        errors = [mask_log_line(line) for line in result.stderr.decode('utf-8', 'replace').splitlines()]
+        if any(errors):
+            values['stderr'] = [line for line in errors if line][-1]
     return result.returncode, values, lines
+
+
+SLOW_HPC3 = 'HPC3 may be slow right now; nothing was changed, so try again in a moment.'
+SLOW_HPC3_SUFFIX = ' ' + SLOW_HPC3
+
+
+def remote_error(error, message):
+    """A failed remote read, saying plainly when HPC3 only took too long to answer."""
+    if ssh_transport.is_timeout(error):
+        return StepError('read_timeout', message.rstrip('.') + ': HPC3 took too long to respond. ' + SLOW_HPC3)
+    return StepError('remote_failed', message)
+
+
+def unfinished(message, values):
+    """A check that started on HPC3 but stopped: show HPC3's own last error line when there is one."""
+    detail = values.get('stderr')
+    return message + (f' HPC3 reported: {detail}' if detail else ' HPC3 returned no error message. ' + SLOW_HPC3)
 
 
 def _say():
@@ -1577,6 +1602,14 @@ def _progress_script(record):
         directory, basename = manifest.rsplit('/', 1)
         commands.append(f'count_commands {label} "$D/work/"{shlex.quote(directory)} '
                         f'{shlex.quote(basename)} {shlex.quote(completed)}')
+    if name == 'genotype':
+        # A dataset run first freezes its inputs and prepares study-matched references in the same job.
+        ped = (record.get('inputs') or {}).get('ped.file', '')
+        if record.get('remote_dir') and ped.startswith(record['remote_dir'] + '/inputs/') and ped.endswith('/prepared/study.ped'):
+            base = ped[:-len('/prepared/study.ped')]
+            frozen = shlex.quote(base + '/frozen/expression')
+            commands.append(f'n=0; [ -s {frozen} ] && n=$((n + 1)); [ -s {shlex.quote(ped)} ] && n=$((n + 1)); '
+                            'say progress_preparation "$n 2"')
     if name == 'expression':
         commands.append('count_markers expression_outputs 2 "$D/work/tmp/tmpt/" .signet-normalized .signet-annotated')
     if name == 'visualize':
@@ -1644,11 +1677,31 @@ if [ -n "$j" ]; then
   account_state="$(sacct -n -X -P -j "$j" -o State 2>/dev/null | head -n 1)"
   say squeue "$queue_state"
   say sacct "$account_state"
+  # Once the job left the queue: its accounting and the end of its logs, for the failure report.
+  if [ -z "$queue_state" ] && [ -n "$account_state" ]; then
+    say accounting "$(sacct -n -P -j "$j" -o JobID,State,ExitCode,Elapsed,MaxRSS,ReqMem,NodeList 2>/dev/null | head -n 4 | tr '\n' ';')"
+    say log_tail "$({{ tail -n 30 "$D/steps/{name}.out"; echo '--- stderr ---'; tail -n 15 "$D/steps/{name}.err"; }} 2>/dev/null | tail -c 8000 | base64 | tr -d '\n')"
+  fi
 fi
 [ -f "$D/steps/{name}.done" ] && say done "$(head -n 1 "$D/steps/{name}.done")"
 {outputs}cat "$D/steps/{name}.out" "$D/steps/{name}.err" 2>/dev/null | grep -E -m 20 {q(pattern)} | while IFS= read -r l; do say line "$l"; done
 {progress}{orphans}{queue_check}{export_check}true
 '''
+
+
+def _record_diagnostics(record, values):
+    """Keep Slurm accounting and a masked log tail of a job that left the queue (step_report shares them)."""
+    from agent.runtime.step_report import mask_log_line, parse_accounting
+    accounting = parse_accounting(values.get('accounting', ''))
+    if accounting:
+        record['accounting'] = accounting
+    if values.get('log_tail'):
+        try:
+            text = base64.b64decode(values['log_tail'], validate=True).decode('utf-8', 'replace')
+        except ValueError:
+            return
+        lines = [mask_log_line(line) for line in text.splitlines() if line.strip()]
+        record['log_tail'] = lines[-40:]
 
 
 @_one_at_a_time
@@ -1685,14 +1738,16 @@ def status(run_id, name, refresh=False):
             scheduler = values.get('scheduler_only', '').split(' ')[0]
             reply = {**record, 'status_check_issue': 'output_check_timeout',
                      'slurm_state': None,
-                     'reason': 'Reading remote job files timed out. Showing the last confirmed analysis status.'}
+                     'reason': 'Reading this job\'s files on HPC3 timed out, so the status shown is the last confirmed one. '
+                               'The job itself is not affected. ' + SLOW_HPC3}
             if scheduler in ('PENDING', 'COMPLETED', 'CANCELLED', *_SLURM_RUNNING, *_SLURM_FAILED):
                 reply['slurm_state'] = scheduler
         elif values.get('output_source_mismatch'):
             reply = {**record, 'status_check_issue': 'output_source_mismatch',
                      'reason': 'The remote job folder or its files do not match the saved run.'}
         else:
-            reply = {**record, 'connection': 'interrupted', 'reason': 'The status check did not complete on HPC3.'}
+            reply = {**record, 'connection': 'interrupted',
+                     'reason': unfinished('The status check did not complete on HPC3. The job itself is not affected.', values)}
         if checking_outputs:
             _output_check(record, reply)
             _save(root, record)
@@ -1712,6 +1767,7 @@ def status(run_id, name, refresh=False):
     if measured:
         record.setdefault('progress', {}).update(measured)
     missing = [path for i, path in enumerate(_required(step, record)) if values.get(f'output_{i}') != 'yes']
+    _record_diagnostics(record, values)
     cancelling = record.get('cancel_requested_at')
     terminal = slurm == 'COMPLETED' or slurm.startswith('CANCELLED') or slurm in _SLURM_FAILED
     finishing = terminal or 'done' in values

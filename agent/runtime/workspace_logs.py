@@ -70,6 +70,9 @@ def _remote(root, run_id, record, relative, lines):
     marker = str(Path(filename).with_suffix('.job')) if not relative.endswith('.sbatch.err') else filename[:-11] + '.job'
     expected = record.get('job_id') or 'none'
     q = shlex.quote
+    work_root = config['workRoot']
+    # The configured work root may itself be a mount alias (HPC3: /pub -> /dfs6b/pub). Resolve
+    # it once, then require every path below it to resolve exactly, so no link inside is followed.
     # Pin the open file before reading, so a remote retry cannot replace it
     # between the job-marker check and the bounded tail.
     script = f'''D={q(directory)}
@@ -77,14 +80,16 @@ F={q(filename)}
 J={q(marker)}
 T={q(owner['token'])}
 E={q(expected)}
-[ "$(readlink -f -- "$D")" = "$D" ] && [ -f "$D/.owner" ] && [ ! -L "$D/.owner" ] && [ "$(head -c 129 -- "$D/.owner" 2>/dev/null)" = "$T" ] || exit 45
+W="$(readlink -f -- {q(work_root)})"
+C="${{W%/}}"/{q(directory[len(work_root) + 1:])}
+[ -n "$W" ] && [ "$(readlink -f -- "$D")" = "$C" ] && [ -f "$D/.owner" ] && [ ! -L "$D/.owner" ] && [ "$(head -c 129 -- "$D/.owner" 2>/dev/null)" = "$T" ] || exit 45
 [ ! -L "$F" ] || exit 45
 [ -e "$F" ] || exit 44
-[ "$(readlink -f -- "$F")" = "$F" ] || exit 45
+[ "$(readlink -f -- "$F")" = "$C/"{q(filename[len(directory) + 1:])} ] || exit 45
 [ -f "$F" ] && [ -r "$F" ] || exit 46
 check_job() {{
   if [ "$E" = none ]; then [ ! -e "$J" ] && [ ! -L "$J" ];
-  else [ "$(readlink -f -- "$J")" = "$J" ] && [ -f "$J" ] && [ "$(head -c 128 -- "$J" 2>/dev/null)" = "$E" ]; fi
+  else [ "$(readlink -f -- "$J")" = "$C/"{q(marker[len(directory) + 1:])} ] && [ -f "$J" ] && [ "$(head -c 128 -- "$J" 2>/dev/null)" = "$E" ]; fi
 }}
 check_job || exit 47
 exec 3<"$F" || exit 46

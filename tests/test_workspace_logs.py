@@ -117,6 +117,21 @@ class WorkspaceLogsTest(unittest.TestCase):
         (self.remote_dir / '.owner').write_text('foreign-owner\n')
         self.assertEqual(self.code_of(self.read, stream='err'), 'conflict')
 
+    def test_work_root_reached_through_a_mount_alias_is_readable_but_inner_links_are_not(self):
+        # HPC3's /pub is a link to /dfs6b/pub: the configured work root resolves elsewhere.
+        alias = self.hpc / 'pub'
+        alias.symlink_to(self.hpc / 'ws', target_is_directory=True)
+        self.config['workRoot'] = str(alias / 'work')
+        record = jobs.submit('step_test', 'expression', self.inputs)
+        self.assertEqual(record['remote_dir'], str(alias / 'work/step_test'))
+        (self.remote_dir / 'steps/expression.err').write_text('read through the alias\n')
+        self.assertEqual(self.read(stream='err')['lines'], ['read through the alias'])
+        log = self.remote_dir / 'steps/expression.out'
+        (self.hpc / 'elsewhere.out').write_text('not this run\n')
+        log.unlink(missing_ok=True)
+        log.symlink_to(self.hpc / 'elsewhere.out')
+        self.assertEqual(self.code_of(self.read, stream='out'), 'conflict')
+
     def test_logs_are_bounded_and_unsafe_or_unreadable_files_are_explicit(self):
         record = jobs.submit('step_test', 'expression', self.inputs)
         path = self.remote_dir / 'steps/expression.out'

@@ -108,7 +108,7 @@ def review(dataset_id, inputs):
         resolved = resolve_source_inputs(dataset_id, inputs, config)
         report = workspace_validation.validate(dataset_id, inputs, resolved_inputs=resolved)
         if report.get('code') == 'remote_timeout':
-            raise jobs.StepError('read_timeout', 'Checking the input files on HPC3 timed out.')
+            raise jobs.StepError('read_timeout', 'Checking the input files on HPC3 timed out.' + jobs.SLOW_HPC3_SUFFIX)
         result['validation'] = report
         result['resolved_inputs'] = report.get('resolved_inputs', inputs)
         first_stage = report.get('stage_readiness', {}).get('1', {})

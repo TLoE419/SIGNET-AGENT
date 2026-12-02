@@ -430,7 +430,7 @@ def _checks(values, revision):
     add('connection', 'ok', f"{values.get('user', '?')} on {values.get('host', '?')}")
     workspace_timeout = values.get('workspace_timeout') == 'yes'
     if workspace_timeout:
-        add('workspace', 'problem', 'Reading the HPC3 workspace directory timed out.')
+        add('workspace', 'problem', 'Reading the HPC3 workspace directory timed out. HPC3 may be slow right now; check again in a moment.')
     elif values.get('workspace') != 'yes':
         add('workspace', *(_step_status(values, 'workspace') or _workspace_pending(values)
                            or ('missing', f"Folder {values.get('workspace_path')} does not exist yet.")))

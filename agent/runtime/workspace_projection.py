@@ -18,7 +18,7 @@ import agent.tools.signet as signet
 STEPS = {1: 'genotype', 2: 'expression', 3: 'adjust', 4: 'cis'}
 MAX_BYTES = 32 * 1024 * 1024
 _SOURCE = Path(__file__).with_name('jobs') / 'project_workspace.py'
-_READ_TIMEOUT = 'Reading the saved result files on HPC3 timed out.'
+_READ_TIMEOUT = 'Reading the saved result files on HPC3 timed out.' + jobs.SLOW_HPC3_SUFFIX
 
 
 def _digest(value):
