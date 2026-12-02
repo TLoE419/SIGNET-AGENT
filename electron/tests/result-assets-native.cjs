@@ -66,7 +66,6 @@ function startBackend() {
   };
   await nativeClick('#lens-stage6 [data-gene="MEGF6"] .s6-dot');
   assert.equal(await js(`document.getElementById('lens-stage6').dataset.selectedGene`), 'MEGF6');
-  await nativeClick('.s6-original-results > summary');
   await until(() => js(`[...document.querySelectorAll('.s6-original-content button')].some(e=>e.textContent==='Open SIGNET dashboard')`), 'Original result metadata did not load');
   assert.deepEqual(await geometry(), before);
   await js(`[...document.querySelectorAll('.s6-original-content button')].find(e=>e.textContent==='Open SIGNET dashboard').click();void 0`);

@@ -109,11 +109,19 @@ def _read(path):
 
 
 def _rows(value):
+    """A table's rows; a large table keeps its first MAX_ROWS rows instead of failing the whole dashboard."""
     if value is None or value == {}:
         return []
-    if not isinstance(value, list) or len(value) > MAX_ROWS or not all(isinstance(row, dict) for row in value):
+    if not isinstance(value, list):
+        raise ValueError('Unexpected dashboard table.')
+    value = value[:MAX_ROWS]
+    if not all(isinstance(row, dict) for row in value):
         raise ValueError('Unexpected dashboard table.')
     return value
+
+
+def _total(value):
+    return len(value) if isinstance(value, list) else 0
 
 
 def _value(value):
@@ -358,6 +366,7 @@ class ResultAssets:
                                    for row in _rows(data['top_nodes'])[:50]]
             report['ppi'] = [{'protein1': _label(row.get('Protein 1')), 'protein2': _label(row.get('Protein 2')),
                               'score': _value(row.get('Combined Score'))} for row in _rows(data['ppi'])]
+            report['ppi_total'] = _total(data['ppi'])
             exported = {_count(item['number']): item for item in _rows(data['subnetworks'])}
             for entry in subnetworks:
                 item = exported.get(entry['number'])
@@ -369,12 +378,13 @@ class ResultAssets:
                     'modularity_groups': _count(item['modularity_groups']),
                     'pathway': [{'description': _label(row['description']), 'p_value': _value(row['p_value']),
                                  'text': _label(row.get('text'))} for row in _rows(item.get('pathway'))],
-                    'table': {'columns': list(TABLE_COLUMNS),
+                    'table': {'columns': list(TABLE_COLUMNS), 'total': _total(item.get('table')),
                               'rows': [[_cell(row.get(column)) for column in TABLE_COLUMNS] for row in _rows(item.get('table'))]},
                 })
             report['available'] = True
         except (KeyError, TypeError, ValueError, AttributeError):
             report.update(available=False, reason={'code': 'invalid'}, summary=None, top_nodes=[], ppi=[])
+            report.pop('ppi_total', None)
             for entry in subnetworks:
                 for key in ('genes', 'edges', 'enrichment_terms', 'modularity_groups', 'pathway', 'table'):
                     entry.pop(key, None)

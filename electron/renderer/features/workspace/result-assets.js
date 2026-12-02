@@ -2,7 +2,8 @@
 (() => {
   "use strict";
   const labels = {
-    title: "Original analysis results", loading: "Loading original results…",
+    title: "SIGNET dashboard", tabs: "Network Summary · Enrichment Analysis · Circular Plot",
+    loading: "Loading SIGNET's results…",
     unavailable: "No original preview exports were retained for this run.",
     failed: "Original exports are unavailable. Refresh to try again.",
     refresh: "Refresh", dashboard: "Open SIGNET dashboard", dashboardTitle: "SIGNET dashboard",
@@ -77,9 +78,11 @@
       }
       figure.append(caption, chart, legend); return figure;
     }
-    const panel = node("details", "s6-original-results"), summary = node("summary"), content = node("div", "s6-original-content");
+    // Shown right under the run details, so the dashboard is the first thing to open after the graph.
+    const panel = node("section", "s6-original-results"), summary = node("h3"), content = node("div", "s6-original-content");
     panel.append(summary, content); panel.hidden = true;
-    stage.querySelector(".ml-result-inspector").append(panel);
+    const inspector = stage.querySelector(".ml-result-inspector"), details = inspector.querySelector(".ml-result-context");
+    if (details) details.after(panel); else inspector.append(panel);
     const dialog = node("dialog", "s6-original-dialog s6-dashboard-dialog"), dialogHeading = node("strong"), dialogBody = node("div", "s6-dashboard");
     const close = button("", () => dialog.close()), dialogHint = node("p", "s6-original-note");
     const dialogHeader = node("header"); dialogHeader.append(dialogHeading, close);
@@ -169,17 +172,16 @@
       if (loading) { content.append(node("p", "s6-original-note", labels.loading)); return; }
       if (failure) content.append(node("p", "s6-original-note", labels.failed));
       if (!data) { if (failure) content.append(button(labels.refresh, load)); return; }
-      const summaryText = data.dashboard?.available && data.dashboard.summary
-        ? `${data.dashboard.summary.subnetworks} subnetworks · ${data.dashboard.summary.genes} genes · ${data.dashboard.summary.edges} regulation effects`
-        : "Network Summary, Enrichment Analysis and Circular Plot from SIGNET's dashboard.";
-      content.append(node("p", "s6-original-note", summaryText), button(labels.dashboard, () => void showDashboard()));
+      const open = button(labels.dashboard, () => void showDashboard()); open.classList.add("s6-dashboard-open");
+      content.append(node("p", "s6-original-tabs", labels.tabs), open);
+      if (data.dashboard?.available && data.dashboard.summary) content.append(node("p", "s6-original-note",
+        `${data.dashboard.summary.subnetworks} subnetworks · ${data.dashboard.summary.genes} genes · ${data.dashboard.summary.edges} regulation effects`));
       if (!data.download_available && !data.plots?.length && !data.previews?.length) content.append(node("p", "s6-original-note", labels.unavailable));
       if (downloadFailure) content.append(node("p", "s6-original-note", labels.downloadFailed));
       const actions = node("div", "s6-original-actions");
       if (data.download_available) { const zip = button(labels.download, () => download()); zip.disabled = Boolean(downloadRequest); actions.append(zip); }
       actions.append(button(labels.refresh, load)); content.append(actions);
     }
-    panel.addEventListener("toggle", () => { if (panel.open && !data && !loading) void load(); });
 
     // Filtering and DOM sorting operate on the current gene-selected rows only.
     // A graph selection replaces tbody; the observer then reapplies the controls.
@@ -225,7 +227,7 @@
         if (!value?.historyId || !value.identity || !value.source || !value.runId) { clear(); return; }
         const next = contextKey(value); if (next === key) return;
         clear(); context = {...value}; key = next; search.value = ""; sort.value = "original"; filterRows(); render();
-        if (panel.open) void load();
+        void load();
       }, clear,
       destroy() { clear(); rowsObserver.disconnect(); hiddenObserver.disconnect(); panel.remove(); dialog.remove(); tools.remove(); },
     };

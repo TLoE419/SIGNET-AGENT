@@ -139,6 +139,14 @@ class Stage6ResultAssetsTest(unittest.TestCase):
             self.assertIn('signet_enrich_Process_info_top1_freq0.45.txt', files.namelist())
             self.assertNotIn('signet_dashboard_freq0.45_files/notes.txt', files.namelist())
 
+    def test_a_table_over_the_row_limit_is_cut_not_rejected(self):
+        rows = [{'Protein 1': 'A', 'Protein 2': 'B', 'Combined Score': 900}] * (result_assets.MAX_ROWS + 1)
+        self.dashboard(ppi=rows)
+        data = self.metadata()['dashboard']
+        self.assertTrue(data['available'])
+        self.assertEqual((len(data['ppi']), data['ppi_total']), (result_assets.MAX_ROWS, result_assets.MAX_ROWS + 1))
+        self.assertEqual(data['subnetworks'][0]['table']['total'], 1)
+
     def test_dashboard_reports_why_it_is_unavailable(self):
         data = self.metadata()['dashboard']
         self.assertEqual((data['available'], data['reason']), (False, {'code': 'not_exported'}))

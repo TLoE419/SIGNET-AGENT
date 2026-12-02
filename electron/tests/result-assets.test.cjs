@@ -45,7 +45,7 @@ function harness(t, respond = () => metadata(context())) {
   window.eval(readFileSync(path.join(folder, 'result-assets.js'), 'utf8'));
   const controller = window.mountStage6Assets({stage, token: 'page-secret'});
   const q = selector => stage.querySelector(selector), all = selector => [...stage.querySelectorAll(selector)];
-  const open = () => { q('.s6-original-results').open = true; q('.s6-original-results').dispatchEvent(new window.Event('toggle')); };
+  const open = () => {}; // Metadata now loads as soon as a run is shown.
   const press = (text, scope = '.s6-original-content') => all(`${scope} button`).find(button => button.textContent === text).click();
   const dashboard = async () => { await until(() => all('.s6-original-content button').some(b => b.textContent === 'Open SIGNET dashboard'));
     press('Open SIGNET dashboard'); await until(() => q('.s6-dash-tabs')); };
@@ -53,10 +53,15 @@ function harness(t, respond = () => metadata(context())) {
   return {window, stage, controller, calls, downloads, q, all, open, press, dashboard, tab, tbody};
 }
 
-test('the dashboard loads lazily and shows the Network Summary like the Shiny tab', async t => {
-  const h = harness(t); h.controller.setContext(context());
-  assert.equal(h.calls.length, 0); h.open(); await h.dashboard();
+test('the dashboard card loads with the run and shows the Network Summary like the Shiny tab', async t => {
+  const h = harness(t);
+  assert.equal(h.q('.s6-original-results').hidden, true);
+  h.controller.setContext(context()); await h.dashboard();
   assert.equal(h.calls.length, 1);
+  // The card sits right under the run details, with the dashboard as its primary action.
+  assert.equal(h.q('.ml-result-context').nextElementSibling, h.q('.s6-original-results'));
+  assert.equal(h.q('.s6-original-results h3').textContent, 'SIGNET dashboard');
+  assert.ok(h.q('.s6-original-results button.s6-dashboard-open'));
   assert.equal(h.calls[0].options.headers['X-Chat-Token'], 'page-secret');
   assert.match(h.calls[0].url, /revision=b{64}/);
   assert.equal(h.q('.s6-original-dialog').open, true);
@@ -171,13 +176,14 @@ test('search and sort apply to gene-selected rows without changing selection whe
   h.tbody.innerHTML = '<tr><td data-focused="true">MEGF6</td><td>NEW</td><td>0.99</td><td>0.1</td></tr><tr><td>X</td><td>Y</td><td>1</td><td>0.2</td></tr>';
   await flush(); assert.equal([...h.tbody.rows].filter(row => !row.hidden).length, 1);
   assert.equal(search.placeholder, 'Search connections');
-  assert.equal(h.q('.s6-original-results summary').textContent, 'Original analysis results');
+  assert.equal(h.q('.s6-original-results h3').textContent, 'SIGNET dashboard');
   assert.equal(h.q('td[data-focused=true]').textContent, 'MEGF6');
   assert.equal(search.value, 'megf6');
 });
 
 test('missing exports and matrix stay explicit, and foreign preview URLs are never opened', async t => {
   const value = metadata(context()); value.plots = []; value.thresholds = null;
+  value.previews = [{subnetwork: 1, url: 'https://example.invalid/saved.html'}];
   value.dashboard = {available: false, reason: {code: 'not_exported'}, summary: null, top_nodes: [], ppi: [],
     subnetworks: [{number: 1, networks: {enrichment: 'https://example.invalid/widget.html', modularity: null},
       missing: {circular: {code: 'missing'}, enrichment_radar: {code: 'not_recorded', category: 'KEGG'}}}]};
@@ -198,6 +204,7 @@ test('missing exports and matrix stay explicit, and foreign preview URLs are nev
 
 test('an HPC3 export failure is shown with its reason', async t => {
   const value = metadata(context());
+  value.previews = [];
   value.dashboard = {available: false, reason: {code: 'export_failed', detail: 'could not find function "visNetwork"'}, summary: null,
     top_nodes: [], ppi: [], subnetworks: [{number: 1, networks: {enrichment: null, modularity: null}, missing: {}}]};
   const h = harness(t, () => value); h.controller.setContext(context()); h.open(); await h.dashboard();
@@ -221,4 +228,48 @@ test('cutoff chart uses only complete real count pairs and keeps accessible Engl
   await flush();
   assert.equal(h.q('.s6-cutoff-counts'), null);
   assert.match(h.q('.s6-dash-body').textContent, /cutoff counts are unavailable/);
+});
+
+test('a run visualized before the export opens the saved SIGNET network in Enrichment Analysis', async t => {
+  const value = metadata(context());
+  value.dashboard = {available: false, reason: {code: 'not_exported'}, summary: null, top_nodes: [], ppi: [],
+    subnetworks: [1, 2].map(number => ({number, networks: {enrichment: null, modularity: null}, missing: {}}))};
+  const h = harness(t, () => value); h.controller.setContext(context()); await h.dashboard();
+  h.tab('Enrichment Analysis');
+  assert.match(h.q('iframe.s6-dash-network').src, /signet_top1_freq0\.8\.html$/);
+  assert.match(h.q('.s6-dash-main').textContent, /visualized before the dashboard export/);
+  const select = h.q('.s6-dash-controls select'); select.value = '2'; select.dispatchEvent(new h.window.Event('change'));
+  assert.match(h.q('iframe.s6-dash-network').src, /signet_top2_freq0\.8\.html$/);
+});
+
+test('a gene list read after the dashboard closed never redraws it', async t => {
+  const h = harness(t); h.controller.setContext(context()); await h.dashboard();
+  h.tab('Enrichment Analysis');
+  let finish; const file = h.q('.s6-dash-file input');
+  Object.defineProperty(file, 'files', {value: [{name: 'genes.txt', text: () => new Promise(resolve => finish = resolve)}]});
+  file.dispatchEvent(new h.window.Event('change'));
+  h.controller.setContext(context('live', 'other'));
+  finish('MEGF6\n'); await flush(); await flush();
+  assert.equal(h.q('.s6-original-dialog').open, false);
+  assert.equal(h.q('.s6-dashboard').childElementCount, 0);
+});
+
+test('the pathway chart draws usable p values, places p = 0 at the top and says what was skipped', async t => {
+  const value = metadata(context());
+  value.dashboard.subnetworks[0].pathway = [{description: 'A', p_value: 0, text: ''}, {description: 'B', p_value: null, text: ''},
+    {description: 'C', p_value: 0.01, text: ''}, {description: 'D', p_value: 0.001, text: ''}];
+  const h = harness(t, () => value); h.controller.setContext(context()); await h.dashboard();
+  h.tab('Enrichment Analysis');
+  const heights = h.all('.s6-dash-pathway .s6-dash-bar rect').map(bar => Number(bar.getAttribute('height')));
+  assert.equal(heights.length, 3);
+  assert.ok(heights.every(height => Number.isFinite(height) && height > 0));
+  assert.equal(heights[0], heights[2]);
+  assert.match(h.q('.s6-dash-pathway').textContent, /1 enrichment term has no usable p value/);
+  assert.match(h.q('.s6-dash-pathway').textContent, /p value of 0 is drawn/);
+});
+
+test('a truncated table says how many rows exist', async t => {
+  const value = metadata(context()); value.dashboard.ppi_total = 20001;
+  const h = harness(t, () => value); h.controller.setContext(context()); await h.dashboard();
+  assert.match(h.all('.s6-dash-box')[1].textContent, /Showing the first 25 of 20,001 rows/);
 });

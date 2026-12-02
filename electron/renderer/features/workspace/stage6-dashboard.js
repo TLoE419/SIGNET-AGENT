@@ -21,6 +21,10 @@
     pdf: "Download original PDF", pdfOnly: "No image preview was retained; the original PDF is available.",
     search: "Search:", previous: "Previous", next: "Next", noRows: "No matching records",
     network: "Interactive network", networkMissing: "The dashboard network was not exported for this subnetwork.",
+    savedNetwork: "This run was visualized before the dashboard export, so this is the network SIGNET saved then. Gene lists still highlight genes; switching the clustering criterion needs a Stage 6 rerun.",
+    skippedTerms: count => `${count} enrichment ${count === 1 ? "term has" : "terms have"} no usable p value and ${count === 1 ? "is" : "are"} not drawn.`,
+    zeroP: "A p value of 0 is drawn at the height of the smallest reported p value.",
+    truncated: (shown, total) => `Showing the first ${shown.toLocaleString("en")} of ${total.toLocaleString("en")} rows.`,
     reasons: {
       not_exported: "This run's Stage 6 finished before the dashboard export was added. Rerun Stage 6 to create the dashboard data.",
       export_failed: "SIGNET's dashboard data could not be exported on HPC3",
@@ -79,8 +83,9 @@
       return code === "export_failed" && dashboard.reason.detail ? `${base}: ${dashboard.reason.detail}` : base;
     };
     const cleanups = [];
+    let destroyed = false;
 
-    function dataTable(columns, rows, caption) {
+    function dataTable(columns, rows, caption, total) {
       const wrap = node("div", "s6-dt"), tools = node("label", "s6-dt-search", t.search), search = node("input");
       search.type = "search"; search.autocomplete = "off"; search.spellcheck = false; tools.append(search);
       const table = node("table"), head = node("thead"), headRow = node("tr"), tbody = node("tbody");
@@ -127,7 +132,9 @@
       }
       search.addEventListener("input", () => { view.query = search.value; view.page = 0; draw(); });
       const scroller = node("div", "s6-dt-scroll"); scroller.append(table);
-      wrap.append(tools, scroller, footer); draw(); return wrap;
+      wrap.append(tools, scroller, footer);
+      if (Number.isSafeInteger(total) && total > rows.length) wrap.append(note(t.truncated(rows.length, total)));
+      draw(); return wrap;
     }
 
     // server.R output$top_nodes: the 50 largest degrees, coloured by rev(heat.colors()).
@@ -155,7 +162,12 @@
       if (!rows.length) {
         figure.append(node("strong", "", t.noEnrichment), note(t.noEnrichmentWhy)); return figure;
       }
-      const values = rows.map(row => -Math.log10(row.p_value)), highest = Math.max(...values, 1e-9);
+      const usable = rows.filter(row => typeof row.p_value === "number" && Number.isFinite(row.p_value) && row.p_value >= 0 && row.p_value <= 1);
+      const skipped = rows.length - usable.length, positive = usable.map(row => row.p_value).filter(p => p > 0);
+      const floor = positive.length ? Math.min(...positive) : 1e-300, zero = usable.some(row => row.p_value === 0);
+      if (!usable.length) { figure.append(node("strong", "", t.pathwayTitle), note(t.skippedTerms(skipped))); return figure; }
+      rows = usable;
+      const values = rows.map(row => -Math.log10(row.p_value || floor)), highest = Math.max(...values, 1e-9);
       const colors = sample(heatColors(30, 0.4), rows.length), left = 52, right = 548, top = 34, bottom = 250;
       const chart = svg("svg", {viewBox: "0 0 560 270", role: "img", "aria-label": t.pathwayTitle, class: "s6-dash-chart"});
       chart.append(svg("rect", {x: 0, y: 0, width: 560, height: 270, fill: "rgb(239, 242, 247)"}),
@@ -173,7 +185,10 @@
           svg("rect", {x: left + index * slot + slot * .1, y: bottom - height, width: slot * .8, height, fill: colors[index]}));
         chart.append(group);
       });
-      figure.append(chart); return figure;
+      figure.append(chart);
+      if (skipped) figure.append(note(t.skippedTerms(skipped)));
+      if (zero) figure.append(note(t.zeroP));
+      return figure;
     }
 
     function figureCard(kind, number, title, missing) {
@@ -213,7 +228,7 @@
         const nodes = node("section", "s6-dash-box"); nodes.append(node("h4", "", t.topNodes),
           dashboard.top_nodes.length ? topNodesChart(dashboard.top_nodes) : note("No node was exported."), note(t.topNodesHelp));
         const edgesBox = node("section", "s6-dash-box"); edgesBox.append(node("h4", "", t.topEdges),
-          dataTable(["Protein 1", "Protein 2", "Combined Score"], dashboard.ppi.map(row => [row.protein1, row.protein2, row.score])));
+          dataTable(["Protein 1", "Protein 2", "Combined Score"], dashboard.ppi.map(row => [row.protein1, row.protein2, row.score]), null, dashboard.ppi_total));
         row.append(nodes, edgesBox); panel.append(heading, row);
       } else panel.append(note(reason()));
       const cutoff = node("section", "s6-dash-box"); cutoff.append(node("h4", "", t.cutoffs));
@@ -235,7 +250,10 @@
       file.addEventListener("change", async () => {
         const chosen = file.files?.[0]; if (!chosen) return;
         if (!/\.txt$/i.test(chosen.name)) { state.genes = null; state.geneStatus = t.txtOnly; render(); return; }
-        const genes = [...new Set((await chosen.text()).split(/\s+/).filter(Boolean))].slice(0, 5000);
+        const text = await chosen.text();
+        // The run may have changed or the dialog closed while the file was read.
+        if (destroyed) return;
+        const genes = [...new Set(text.split(/\s+/).filter(Boolean))].slice(0, 5000);
         state.genes = genes; state.geneStatus = `${genes.length} genes read from ${chosen.name}.`; render();
       });
       const fieldset = node("fieldset", "s6-dash-radio"); fieldset.append(node("legend", "", t.criterion));
@@ -247,8 +265,13 @@
       side.append(fileLabel, clear, status, node("hr"), fieldset);
       const main = node("div", "s6-dash-main");
       if (entry) {
-        const url = safeURL(entry.networks?.[state.criterion], "/stage6/result-preview/");
-        if (state.criterion === "enrichment" && entry.enrichment_terms === false) main.append(note(t.noTerms));
+        let url = safeURL(entry.networks?.[state.criterion], "/stage6/result-preview/");
+        if (!url) {
+          // Runs visualized before the export still have SIGNET's own saved widget.
+          const saved = (Array.isArray(data.previews) ? data.previews : []).find(value => value.subnetwork === entry.number);
+          url = safeURL(saved?.url, "/stage6/result-preview/");
+          if (url) { main.append(note(t.savedNetwork)); fieldset.disabled = true; }
+        } else if (state.criterion === "enrichment" && entry.enrichment_terms === false) main.append(note(t.noTerms));
         if (url) {
           const frame = node("iframe", "s6-dash-network"); frame.setAttribute("sandbox", "allow-scripts");
           frame.referrerPolicy = "no-referrer"; frame.title = `${t.network} · ${entry.number}`;
@@ -273,12 +296,13 @@
       plotBox.append(node("h4", "", t.circularTitle), subnetworkSelect("circularSubnetwork"));
       if (entry) plotBox.append(figureCard("circular", entry.number, `${t.circularTitle} · ${entry.number}`, entry.missing?.circular));
       tableBox.append(node("h4", "", t.tableTitle));
-      if (entry?.table) tableBox.append(dataTable(entry.table.columns, entry.table.rows));
+      if (entry?.table) tableBox.append(dataTable(entry.table.columns, entry.table.rows, null, entry.table.total));
       else tableBox.append(note(reason()));
       row.append(plotBox, tableBox); panel.append(row); return panel;
     }
 
     function render() {
+      if (destroyed) return;
       for (const cleanup of cleanups.splice(0)) cleanup();
       const tabs = node("div", "s6-dash-tabs"), panel = node("div", "s6-dash-body");
       tabs.setAttribute("role", "tablist");
@@ -292,6 +316,6 @@
       body.replaceChildren(tabs, panel);
     }
     render();
-    return {destroy() { for (const cleanup of cleanups.splice(0)) cleanup(); body.replaceChildren(); }};
+    return {destroy() { destroyed = true; for (const cleanup of cleanups.splice(0)) cleanup(); body.replaceChildren(); }};
   };
 })();
