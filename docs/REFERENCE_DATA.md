@@ -24,6 +24,11 @@ Why these choices:
 
 ## 2. How each file is processed
 
+> **Current app:** the download and **Convert** buttons described below belonged to the earlier Workflow
+> panel and are not in the current app. Stage 1 now converts ref and gmap itself for each run
+> (`agent/runtime/jobs/prepare_reference.py`). The app still expects the downloaded files in the
+> workspace `refdata/` folder by default, or files chosen per dataset under **Data → Reference files**.
+
 Every download runs as a Slurm job on HPC3. Each one is logged in `refdata/SOURCES.tsv`
 (date, size, SHA-256, URL). Existing files are never overwritten; a replaced file is kept as
 `<name>.replaced-<time>`.
